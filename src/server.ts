@@ -67,7 +67,84 @@ import {
   searchRacialTraits,
 } from "./tools/reference.js";
 
-export async function startServer(): Promise<void> {
+/**
+ * Tools that mutate live D&D Beyond state (HP, currency, inventory, spell slots,
+ * class/background/race/feat choices, character creation and deletion). Excluded from
+ * the read-only build (`buildServer({ includeWriteTools: false })`) used by the
+ * internet-reachable HTTP transport in src/http.ts -- the stdio path (`startServer`,
+ * what dndtools spawns locally) is unaffected and keeps the full read+write surface.
+ * `setup_auth` is excluded too: it pops a local browser window, which is meaningless
+ * headless and unnecessary once the long-lived cookie is already provisioned.
+ */
+const WRITE_TOOL_NAMES = new Set([
+  "setup_auth",
+  "update_hp",
+  "set_inspiration",
+  "add_condition",
+  "remove_condition",
+  "update_spell_slots",
+  "update_death_saves",
+  "update_currency",
+  "use_ability",
+  "update_pact_magic",
+  "long_rest",
+  "short_rest",
+  "cast_spell",
+  "create_character",
+  "delete_character",
+  "add_class",
+  "set_background",
+  "set_background_choice",
+  "set_class_feature_choice",
+  "set_race_trait_choice",
+  "set_feat_choice",
+  "resolve_choices",
+  "set_species",
+  "set_ability_score",
+  "update_character_name",
+  "set_class_level",
+  "set_ability_score_type",
+  "set_starting_equipment_type",
+  "add_inventory_items",
+  "set_gold",
+  "update_description",
+]);
+
+/**
+ * Wrap `real` so that `.tool()` calls for a name in `WRITE_TOOL_NAMES` are silently
+ * skipped -- every other member (resources, prompts, connect, close, ...) passes
+ * through untouched. Filtering at *registration* time (rather than at dispatch, after
+ * the fact) means the skipped tools never appear in `tools/list` either.
+ */
+function createReadOnlyGuard(real: McpServer): McpServer {
+  const originalTool = real.tool.bind(real);
+  return new Proxy(real, {
+    get(target, prop, receiver) {
+      if (prop === "tool") {
+        return (name: string, ...rest: unknown[]) =>
+          WRITE_TOOL_NAMES.has(name)
+            ? undefined
+            : (originalTool as (...args: unknown[]) => unknown)(name, ...rest);
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  }) as McpServer;
+}
+
+export interface BuildServerOptions {
+  /** Default true (the full local/stdio surface). Pass false for the read-only,
+   *  internet-reachable HTTP build. */
+  includeWriteTools?: boolean;
+}
+
+/**
+ * Build and fully register an MCP server (tools, resources, prompts) without
+ * connecting it to any transport -- callers choose stdio (`startServer`, below) or
+ * HTTP (`src/http.ts`, the remote/read-only build).
+ */
+export async function buildServer(
+  opts: BuildServerOptions = {}
+): Promise<{ server: McpServer; client: DdbClient }> {
   // Initialize cache instance
   const cache = new TtlCache<unknown>(60_000); // 60s TTL
 
@@ -79,10 +156,12 @@ export async function startServer(): Promise<void> {
   const client = new DdbClient(cache, circuitBreaker, rateLimiter);
 
   // Create MCP server
-  const server = new McpServer({
+  const realServer = new McpServer({
     name: "dndbeyond-mcp",
     version: "0.1.0",
   });
+  const includeWriteTools = opts.includeWriteTools ?? true;
+  const server: McpServer = includeWriteTools ? realServer : createReadOnlyGuard(realServer);
 
   // Register all prompts
   registerAllPrompts(server);
@@ -1082,7 +1161,14 @@ export async function startServer(): Promise<void> {
       })
   );
 
-  // Connect via stdio transport
+  return { server: realServer, client };
+}
+
+/** Connect the full (read+write) server to stdio -- what dndtools, and any other
+ *  local MCP client, spawns today. Unchanged from before `buildServer` was extracted. */
+export async function startServer(): Promise<void> {
+  const { server } = await buildServer({ includeWriteTools: true });
+
   const transport = new StdioServerTransport();
   await server.connect(transport);
 

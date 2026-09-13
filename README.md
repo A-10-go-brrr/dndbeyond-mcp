@@ -82,6 +82,31 @@ Add this to your Claude Desktop configuration file, pointing at the built entryp
 
 After adding the configuration, restart Claude Desktop.
 
+## Remote (HTTP) mode
+
+The default (no `DNDBEYOND_MCP_MODE` set) is stdio, as above — a local subprocess speaking
+MCP over stdin/stdout. Setting `DNDBEYOND_MCP_MODE=http` instead serves a **read-only**
+subset over MCP's Streamable HTTP transport, for a remote client (Claude Desktop's remote
+connector, claude.ai, etc.) reaching in over the network:
+
+```bash
+DNDBEYOND_MCP_MODE=http PORT=8788 DNDBEYOND_MCP_HTTP_TOKEN=<a long random secret> \
+  node build/src/index.js
+```
+
+- **Read-only.** Every tool that mutates D&D Beyond state (`update_hp`, `cast_spell`,
+  `delete_character`, `update_currency`, class/background/race/feat choices, character
+  creation, ...) is absent from this build entirely — not just blocked, never registered,
+  so it doesn't even appear in `tools/list`. See `WRITE_TOOL_NAMES` in `src/server.ts` for
+  the exact list. The full read+write surface remains available via the stdio path.
+- **`DNDBEYOND_MCP_HTTP_TOKEN` is a second layer, not the primary gate.** The whole server
+  authenticates to D&D Beyond with one shared cookie (see [Security](#security)) — there is
+  no per-caller D&D Beyond login. Anyone who can reach this port and supply the right
+  bearer token gets full read access to everything that cookie can see. **Never expose this
+  port directly to the internet** — put it behind a network-level gate you control (e.g. a
+  Cloudflare Tunnel + Access policy) and treat the token as a secret on top of that, not
+  instead of it. Omitting the token disables the check entirely and logs a startup warning.
+
 ## Tools
 
 ### Character
@@ -162,6 +187,7 @@ Released as annotated tags (dndtools pins one by tag):
   - A subclass whose base class returned no feature list of its own (unowned source, campaign-narrowed response) no longer misattributes the entire base-class feature set to that subclass — `get_subclass` and `search_class_features` now say so explicitly instead of guessing.
   - **`list_sources`** now takes an optional `nameFilter` — matched against both the source's short code and its full title — since the unfiltered list runs to ~53k characters on a typical account. `resolveSourceId` (used internally by `search_items`'/`search_monsters`' `source` filter) had the same short-code-only matching gap and was fixed alongside it.
 - **`v0.7.0` breaking change** — `get_condition` now **defaults to `2024`** (current) instead of `2014`, matching every other edition-aware tool's default. The old default was a deliberate `v0.2.0` choice that became a cross-tool trap once every compendium entity became edition-aware: the same conversation could get 2024 rules from `get_class` and 2014 rules from `get_condition` with neither call passing `edition`. Pass `edition: "2014"` explicitly to keep the old behavior.
+- **`v0.8.0`** — Added an optional **read-only HTTP transport** (`DNDBEYOND_MCP_MODE=http`) alongside the existing stdio server, for reaching this server over a network rather than only as a local subprocess. See [Remote (HTTP) mode](#remote-http-mode). `buildServer()` (in `src/server.ts`) now builds the tool/resource/prompt set without connecting a transport, so stdio (`startServer`) and HTTP (`src/http.ts`) share the same registration code; `startServer`'s own behavior is unchanged.
 - **`v0.7.0` breaking change** — every compendium `get_*` detail tool (`get_class`, `get_background`, `get_feat`, `get_item`, `get_race`, `get_spell`, `get_subclass`) now **defaults to `2024`** when `edition` is omitted, instead of silently returning whichever variant the live API happened to list first (frequently 2014). This is the same class of cross-tool trap as the `get_condition` default above — `get_spell("Fireball")` with no `edition` argument can now return a different variant than before — so it gets its own bullet rather than riding along as an ordinary fix. Fixed once in the shared `pickByEdition` helper (plus `get_subclass`'s equivalent inline selection logic) rather than per call site, so this can't be reintroduced by a future handler forgetting a guard. Confirmed via a 30-test behavioral suite (`docs/plans/2026-08-31-edition-awareness-test-plan.md`) that also validated the rest of this release's edition-awareness work end to end. Pass `edition` explicitly if you rely on the old first-listed behavior.
 
 ## Known issues
@@ -172,6 +198,8 @@ Released as annotated tags (dndtools pins one by tag):
 ## Security
 
 This server stores your D&D Beyond session cookie locally at `~/.dndbeyond-mcp/config.json`. The cookie provides full access to your D&D Beyond account. Never share this file. The server only communicates with `dndbeyond.com` domains.
+
+If you run the [HTTP mode](#remote-http-mode), see that section first — it's a materially different exposure than the local stdio server, since the cookie authenticates the *server*, not the caller.
 
 ## License
 
