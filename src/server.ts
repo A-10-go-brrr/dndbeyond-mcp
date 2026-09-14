@@ -131,29 +131,45 @@ function createReadOnlyGuard(real: McpServer): McpServer {
   }) as McpServer;
 }
 
+/**
+ * Build a D&D Beyond API client with its own cache/circuit-breaker/rate-limiter.
+ * `startServer` (stdio) builds one per process, same as always. `startHttpServer`
+ * (src/http.ts) builds exactly ONE of these for the process and shares it across every
+ * HTTP session's `buildServer()` call, below -- so the cache and rate limiter stay
+ * meaningfully shared (protecting the one real D&D Beyond account behind this server
+ * from being hammered), even though each session gets its own McpServer instance.
+ */
+export function createDdbClient(): DdbClient {
+  const cache = new TtlCache<unknown>(60_000); // 60s TTL
+  const circuitBreaker = new CircuitBreaker(5, 30_000); // 5 failures, 30s cooldown
+  const rateLimiter = new RateLimiter(2, 1000); // 2 req/sec
+  return new DdbClient(cache, circuitBreaker, rateLimiter);
+}
+
 export interface BuildServerOptions {
   /** Default true (the full local/stdio surface). Pass false for the read-only,
    *  internet-reachable HTTP build. */
   includeWriteTools?: boolean;
+  /** Reuse an existing client (e.g. one shared across HTTP sessions) instead of
+   *  building a fresh one. */
+  client?: DdbClient;
 }
 
 /**
  * Build and fully register an MCP server (tools, resources, prompts) without
  * connecting it to any transport -- callers choose stdio (`startServer`, below) or
  * HTTP (`src/http.ts`, the remote/read-only build).
+ *
+ * IMPORTANT for HTTP/multi-session use: each MCP `Server` instance can complete the
+ * `initialize` handshake exactly ONCE, ever -- a second session sharing the same
+ * instance gets rejected with "Server already initialized". Call `buildServer` (and
+ * `server.connect(transport)`) freshly PER SESSION; only the `DdbClient` (via `client`)
+ * should be shared.
  */
 export async function buildServer(
   opts: BuildServerOptions = {}
 ): Promise<{ server: McpServer; client: DdbClient }> {
-  // Initialize cache instance
-  const cache = new TtlCache<unknown>(60_000); // 60s TTL
-
-  // Initialize resilience components
-  const circuitBreaker = new CircuitBreaker(5, 30_000); // 5 failures, 30s cooldown
-  const rateLimiter = new RateLimiter(2, 1000); // 2 req/sec
-
-  // Initialize D&D Beyond API client
-  const client = new DdbClient(cache, circuitBreaker, rateLimiter);
+  const client = opts.client ?? createDdbClient();
 
   // Create MCP server
   const realServer = new McpServer({
