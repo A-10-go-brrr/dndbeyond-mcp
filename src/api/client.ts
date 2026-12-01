@@ -2,6 +2,17 @@ import { TtlCache } from "../cache/lru.js";
 import { CircuitBreaker, RateLimiter, withRetry, HttpError } from "../resilience/index.js";
 import { getCobaltToken, getAllCookies, buildAuthHeadersFromCookies } from "./auth.js";
 
+/** Read a short snippet of an error response body to help diagnose API failures. */
+async function readErrorBody(response: Response): Promise<string> {
+  try {
+    const text = (await response.text()).trim();
+    if (!text) return "";
+    return ` - ${text.length > 500 ? text.slice(0, 500) + "..." : text}`;
+  } catch {
+    return "";
+  }
+}
+
 export class DdbClient {
   private authExpired = false;
 
@@ -92,8 +103,9 @@ export class DdbClient {
           if (response.status === 401) {
             this.authExpired = true;
           }
+          const detail = await readErrorBody(response);
           throw new HttpError(
-            `D&D Beyond API error: ${response.status} ${response.statusText}`,
+            `D&D Beyond API error: ${response.status} ${response.statusText}${detail}`,
             response.status,
           );
         }
@@ -115,8 +127,9 @@ export class DdbClient {
           if (response.status === 401) {
             this.authExpired = true;
           }
+          const detail = await readErrorBody(response);
           throw new HttpError(
-            `D&D Beyond API error: ${response.status} ${response.statusText}`,
+            `D&D Beyond API error: ${response.status} ${response.statusText}${detail}`,
             response.status,
           );
         }
