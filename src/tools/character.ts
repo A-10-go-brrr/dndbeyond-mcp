@@ -1144,14 +1144,13 @@ export async function updateHp(
     )
   );
 
-  const putBody: { characterId: number; removedHitPoints: number; temporaryHitPoints?: number } = {
+  // The API rejects requests missing temporaryHitPoints, so always send it,
+  // falling back to the character's current value when not explicitly set.
+  const putBody: { characterId: number; removedHitPoints: number; temporaryHitPoints: number } = {
     characterId: params.characterId,
     removedHitPoints: newRemovedHp,
+    temporaryHitPoints: params.tempHp ?? character.temporaryHitPoints ?? 0,
   };
-
-  if (params.tempHp !== undefined) {
-    putBody.temporaryHitPoints = params.tempHp;
-  }
 
   await client.put(
     ENDPOINTS.character.updateHp(),
