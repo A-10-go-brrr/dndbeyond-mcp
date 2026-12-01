@@ -28,6 +28,7 @@ export interface DdbCharacter {
   campaign: { id: number; name: string } | null;
   feats: DdbFeat[];
   notes: DdbNotes;
+  conditions?: Array<{ id: number; level: number | null }>;
   level?: number;
   pactMagic?: {
     level: number;

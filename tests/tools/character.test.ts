@@ -428,3 +428,23 @@ describe("listCharacters", () => {
     expect(result.content[0].text).toBe("No characters found.");
   });
 });
+
+describe("getCharacter conditions", () => {
+  const withConditions = (conditions: DdbCharacter["conditions"]) => ({
+    get: vi.fn().mockResolvedValue({ ...mockCharacter, conditions }),
+    getRaw: vi.fn(),
+  } as unknown as DdbClient);
+
+  it("shows None when the character has no conditions", async () => {
+    const result = await getCharacter(withConditions([]), { characterId: 12345, detail: "summary" });
+    expect(result.content[0].text).toContain("Conditions: None");
+  });
+
+  it("lists active conditions on summary and sheet", async () => {
+    const client = withConditions([{ id: 2, level: null }, { id: 999, level: null }]);
+    for (const detail of ["summary", "sheet"] as const) {
+      const text = (await getCharacter(client, { characterId: 12345, detail })).content[0].text;
+      expect(text).toContain("Conditions: Charmed, Unknown condition (id 999)");
+    }
+  });
+});

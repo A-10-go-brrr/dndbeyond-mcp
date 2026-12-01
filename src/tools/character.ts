@@ -55,6 +55,17 @@ function formatHp(char: DdbCharacter): string {
   return temp > 0 ? `${current}/${max} (+${temp} temp)` : `${current}/${max}`;
 }
 
+function formatConditions(char: DdbCharacter): string {
+  const conditions = char.conditions ?? [];
+  if (conditions.length === 0) return "None";
+  return conditions
+    .map((c) => {
+      const name = CONDITION_NAMES[c.id] ?? `Unknown condition (id ${c.id})`;
+      return c.level ? `${name} (level ${c.level})` : name;
+    })
+    .join(", ");
+}
+
 function formatSpells(char: DdbCharacter): string {
   const allSpells = getAllSpells(char);
 
@@ -542,6 +553,7 @@ function formatCharacterSheet(char: DdbCharacter): string {
     `Level: ${computeLevel(char)} (Proficiency Bonus: +${calculateProficiencyBonus(computeLevel(char))})`,
     `Background: ${char.background?.definition?.name ?? "None"}`,
     `HP: ${formatHp(char)}`,
+    `Conditions: ${formatConditions(char)}`,
     `AC: ${calculateAc(char)}`,
     formatSpeed(char),
     StringUtils.EMPTY,
@@ -902,6 +914,7 @@ function formatCharacter(char: DdbCharacter): string {
     `Class: ${formatClasses(char)}`,
     `Level: ${computeLevel(char)}`,
     `HP: ${formatHp(char)}`,
+    `Conditions: ${formatConditions(char)}`,
     `AC: ${calculateAc(char)}`,
     `\nAbility Scores:\n${formatAbilityScores(char)}`,
   ];
@@ -1202,11 +1215,13 @@ interface AddConditionParams {
   level?: number | null;
 }
 
+// D&D Beyond condition IDs, verified against a live character sheet.
+// Note Exhaustion is 4 (not 15) and the rest follow alphabetically.
 const CONDITION_NAMES: Record<number, string> = {
-  1: "Blinded", 2: "Charmed", 3: "Deafened", 4: "Frightened",
-  5: "Grappled", 6: "Incapacitated", 7: "Invisible", 8: "Paralyzed",
-  9: "Petrified", 10: "Poisoned", 11: "Prone", 12: "Restrained",
-  13: "Stunned", 14: "Unconscious", 15: "Exhaustion",
+  1: "Blinded", 2: "Charmed", 3: "Deafened", 4: "Exhaustion",
+  5: "Frightened", 6: "Grappled", 7: "Incapacitated", 8: "Invisible",
+  9: "Paralyzed", 10: "Petrified", 11: "Poisoned", 12: "Prone",
+  13: "Restrained", 14: "Stunned", 15: "Unconscious",
 };
 
 export async function addCondition(
